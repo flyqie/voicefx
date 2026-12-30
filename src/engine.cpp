@@ -1,7 +1,11 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
 #include <vector>
 
+#include "voicefx.h"
 #include "voicefx_internal.h"
 
 namespace voicefx {
@@ -143,28 +147,31 @@ float Engine::nextSourceSample() {
         if (playPos_ < 0.0) playing_ = false;
     } else {
         playPos_ = pos + step;
-        if (playPos_ >= (double)srcFrames_) playing_ = false;
+        if (playPos_ >= (double)playFrames_) playing_ = false;
     }
     return v;
 }
 
 void Engine::renderBlock(float *out) {
     const int B = blockSize_;
-    std::vector<float> srcVal((size_t)B, 0.0f);
+    if ((int)srcScratch_.size() != B || (int)tmpScratch_.size() != B) {
+        srcScratch_.resize((size_t)B);
+        tmpScratch_.resize((size_t)B);
+    }
+    float *srcVal = srcScratch_.data();
+    float *tmp = tmpScratch_.data();
     if (playing_) {
-        for (int s = 0; s < B; ++s) srcVal[(size_t)s] = nextSourceSample();
+        for (int s = 0; s < B; ++s) srcVal[s] = nextSourceSample();
+    } else {
+        std::fill(srcVal, srcVal + B, 0.0f);
     }
     std::fill(out, out + B, 0.0f);
-    std::vector<float> tmp((size_t)B, 0.0f);
-    for (int g = 0; g < 3; ++g) {
-        if (g < numChannels_) {
-            const float vol = channelVol_[g];
-            for (int s = 0; s < B; ++s) tmp[(size_t)s] = srcVal[(size_t)s] * vol;
-        } else {
-            std::fill(tmp.begin(), tmp.end(), 0.0f);
-        }
-        channelChains_[g].process(tmp.data(), B);
-        for (int s = 0; s < B; ++s) out[s] += tmp[(size_t)s];
+    const int channels = numChannels_ < 3 ? numChannels_ : 3;
+    for (int g = 0; g < channels; ++g) {
+        const float vol = channelVol_[g];
+        for (int s = 0; s < B; ++s) tmp[s] = srcVal[s] * vol;
+        channelChains_[g].process(tmp, B);
+        for (int s = 0; s < B; ++s) out[s] += tmp[s];
     }
     if (bgmPlaying_ && bgmSR_ > 0 && !bgmPcm_.empty()) {
         const int n = (int)bgmPcm_.size();
@@ -184,34 +191,89 @@ void Engine::renderBlock(float *out) {
     master_.process(out, B);
 }
 
-void Engine::render(const float *in, int inFrames, std::vector<float> &out) {
-    out.clear();
-    if (inFrames < 0) inFrames = 0;
+int Engine::renderToBuffer(const float *in, int inFrames, int totalFrames,
+                           float **out, int *outFrames) {
+    if (!out || !outFrames) return VOICEFX_ERR_INVALID_ARG;
+    *out = nullptr;
+    *outFrames = 0;
+    if (inFrames < 0 || totalFrames < inFrames) return VOICEFX_ERR_INVALID_ARG;
+    if (inFrames > 0 && !in) return VOICEFX_ERR_INVALID_ARG;
     src_ = in;
     srcFrames_ = inFrames;
-    soundLengthMs_ = soundLengthMs(inFrames, nativeFreq_);
-    playPos_ = reverse_ ? (double)inFrames - 1.0 : 0.0;
-    playing_ = (inFrames > 0);
+    playFrames_ = totalFrames;
+    soundLengthMs_ = soundLengthMs(totalFrames, nativeFreq_);
+    playPos_ = reverse_ ? (double)totalFrames - 1.0 : 0.0;
+    playing_ = (totalFrames > 0);
     bgmPlaying_ = bgmExpected_;
     bgmPos_ = 0.0;
 
     const int B = blockSize_;
-    std::vector<float> buf((size_t)B, 0.0f);
-    auto append = [&out, &buf]() { out.insert(out.end(), buf.begin(), buf.end()); };
+    const double rate = outSR_ > 0 ? std::fabs((double)channelFreq_[0]) / (double)outSR_ : 1.0;
+    size_t estimate = (size_t)totalFrames;
+    if (rate > 0.05) {
+        const double projected = (double)totalFrames / rate;
+        if (projected > 0.0 && projected < (double)std::numeric_limits<int>::max()) {
+            estimate = (size_t)projected;
+        }
+    }
+    if (estimate > (size_t)std::numeric_limits<int>::max() - (size_t)B * 4) {
+        estimate = (size_t)std::numeric_limits<int>::max();
+    } else {
+        estimate += (size_t)B * 4;
+    }
+    size_t capacity = std::max(estimate, (size_t)B * 2);
+    if (capacity > (size_t)std::numeric_limits<int>::max()) {
+        capacity = (size_t)std::numeric_limits<int>::max();
+    }
+    float *buffer = (float *)std::malloc(capacity * sizeof(float));
+    if (!buffer) return VOICEFX_ERR_NO_MEMORY;
+    size_t length = 0;
+    auto ensureBlock = [&]() -> bool {
+        if (length > (size_t)std::numeric_limits<int>::max() - (size_t)B) return false;
+        if (length + (size_t)B <= capacity) return true;
+        size_t needed = length + (size_t)B;
+        size_t next = capacity * 2;
+        if (next < needed) next = needed;
+        if (next > (size_t)std::numeric_limits<int>::max()) {
+            next = (size_t)std::numeric_limits<int>::max();
+        }
+        if (next < needed) return false;
+        float *grown = (float *)std::realloc(buffer, next * sizeof(float));
+        if (!grown) return false;
+        buffer = grown;
+        capacity = next;
+        return true;
+    };
 
-        renderBlock(buf.data());
-    append();
-
-        while (playing_) {
+    bool ok = ensureBlock();
+    if (ok) {
+        renderBlock(buffer + length);
+        length += (size_t)B;
+    }
+    while (ok && playing_) {
         applyModulation((long long)positionMs_);
         positionMs_ = ((float)sourceFreqInt_ * msPerBlock_) + positionMs_;
-        renderBlock(buf.data());
-        append();
+        ok = ensureBlock();
+        if (ok) {
+            renderBlock(buffer + length);
+            length += (size_t)B;
+        }
     }
-
+    if (ok) {
         bgmPlaying_ = false;
-    renderBlock(buf.data());
-    append();
+        ok = ensureBlock();
+        if (ok) {
+            renderBlock(buffer + length);
+            length += (size_t)B;
+        }
+    }
+    if (!ok) {
+        std::free(buffer);
+        return VOICEFX_ERR_NO_MEMORY;
+    }
+    *out = buffer;
+    *outFrames = (int)length;
+    return VOICEFX_OK;
 }
 
 void Engine::applyModulation(long long j) {

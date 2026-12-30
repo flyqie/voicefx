@@ -11,19 +11,6 @@ struct voicefx_ctx {
     voicefx::Engine *eng;
 };
 
-namespace {
-
-int copyResult(const std::vector<float> &result, float **out, int *out_frames) {
-    float *buf = (float *)std::malloc(result.size() * sizeof(float) + 1);
-    if (!buf) return VOICEFX_ERR_NO_MEMORY;
-    if (!result.empty()) std::memcpy(buf, result.data(), result.size() * sizeof(float));
-    *out = buf;
-    *out_frames = (int)result.size();
-    return VOICEFX_OK;
-}
-
-}
-
 extern "C" {
 
 const char *voicefx_version(void) { return VOICEFX_VERSION_STRING; }
@@ -90,9 +77,7 @@ int voicefx_render(voicefx_ctx *ctx, const float *in, int in_frames, float **out
     *out_frames = 0;
     if (in_frames < 0) return VOICEFX_ERR_INVALID_ARG;
     if (in_frames > 0 && !in) return VOICEFX_ERR_INVALID_ARG;
-    std::vector<float> result;
-    ctx->eng->render(in, in_frames, result);
-    return copyResult(result, out, out_frames);
+    return ctx->eng->renderToBuffer(in, in_frames, in_frames, out, out_frames);
 }
 
 int voicefx_process(int effect_id, const float *in, int in_frames, int in_sample_rate,
@@ -128,13 +113,9 @@ int voicefx_process(int effect_id, const float *in, int in_frames, int in_sample
 
     int total = in_frames;
     if (pad) total += info->padSeconds * in_sample_rate;
-    std::vector<float> input((size_t)total, 0.0f);
-    if (in_frames > 0) std::memcpy(input.data(), in, sizeof(float) * (size_t)in_frames);
-
-    std::vector<float> result;
-    ctx->eng->render(input.data(), total, result);
+    const int renderRc = ctx->eng->renderToBuffer(in, in_frames, total, out, out_frames);
     voicefx_destroy(ctx);
-    return copyResult(result, out, out_frames);
+    return renderRc;
 }
 
 void voicefx_free(void *p) { std::free(p); }

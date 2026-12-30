@@ -45,9 +45,9 @@ public:
         if (!impulse_.empty()) {
             const int fftSize = fftSize_;
             const int partitions = (int)irSpectra_.size();
-            std::vector<float> input((size_t)(2 * fftSize), 0.0f);
-            for (int i = 0; i < n; ++i) input[2 * i] = buf[i];
-            fft_.forward(input.data(), inputSpec_.data());
+            std::fill(inputTime_.begin(), inputTime_.end(), 0.0f);
+            for (int i = 0; i < n; ++i) inputTime_[2 * i] = buf[i];
+            fft_.forward(inputTime_.data(), inputSpec_.data());
             historyPos_ = (historyPos_ + 1) % partitions;
             std::copy(inputSpec_.begin(), inputSpec_.end(), inputSpectra_[historyPos_].begin());
             std::fill(accumulator_.begin(), accumulator_.end(), 0.0f);
@@ -115,6 +115,7 @@ private:
         inputSpec_.assign((size_t)(2 * size), 0.0f);
         accumulator_.assign((size_t)(2 * size), 0.0f);
         inverseOut_.assign((size_t)(2 * size), 0.0f);
+        inputTime_.assign((size_t)(2 * size), 0.0f);
         impulse_.clear();
         irSpectra_.clear();
         inputSpectra_.clear();
@@ -173,7 +174,7 @@ private:
     bool prepared_ = false;
     int blockSize_ = 0, fftSize_ = 0, version_ = -1;
     Fft fft_;
-    std::vector<float> defaultIr_, impulse_, carry_, conv_, inputSpec_, accumulator_, inverseOut_;
+    std::vector<float> defaultIr_, impulse_, carry_, conv_, inputSpec_, accumulator_, inverseOut_, inputTime_;
     std::vector<std::vector<float>> irSpectra_, inputSpectra_;
     int historyPos_ = 0;
 };

@@ -119,7 +119,7 @@ public:
     void setBgm(const float *pcm, int frames, int sampleRate);
     void clearBgm();
 
-    void render(const float *in, int inFrames, std::vector<float> &out);
+    int renderToBuffer(const float *in, int inFrames, int totalFrames, float **out, int *outFrames);
 
     int outSampleRate() const { return outSR_; }
     int blockSize() const { return blockSize_; }
@@ -162,8 +162,11 @@ private:
 
     const float *src_ = nullptr;
     int srcFrames_ = 0;
+    int playFrames_ = 0;
     double playPos_ = 0.0;
     bool playing_ = false;
+    std::vector<float> srcScratch_;
+    std::vector<float> tmpScratch_;
 
     std::vector<float> bgmPcm_;
     int bgmSR_ = 0;
