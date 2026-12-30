@@ -6,7 +6,7 @@ voicefx uses a single CMake project and exposes the same C API on every platform
 | --- | --- | --- |
 | Windows | MinGW-w64 or MSVC | `libvoicefx.a` / `voicefx.lib`, `voicefx.dll` / `libvoicefx.dll` and executables |
 | Linux | GCC or Clang | `libvoicefx.a`, `libvoicefx.so` and executables |
-| Android | Android NDK (API 21 or later), `arm64-v8a` / `armeabi-v7a` / `x86_64` | `libvoicefx.a` or `libvoicefx.so` |
+| Android | Android NDK r23c (API 16+; 64-bit ABIs require API 21), `arm64-v8a` / `armeabi-v7a` / `x86_64` | `libvoicefx.a` or `libvoicefx.so` |
 | WebAssembly | Emscripten | `libvoicefx.a`, `voicefx.js` + `voicefx.wasm` |
 
 The library is static by default. Configure with `-DBUILD_SHARED_LIBS=ON` to build the shared library instead. On Windows the DLL is copied next to the built executables, and installation places it in `bin/`. WebAssembly builds are always static.
@@ -58,17 +58,17 @@ Requirements: CMake 3.16 or later and a C++17-capable GCC or Clang. No other sys
 
 ## Android
 
-An Android NDK with API 21 or later is required. The examples below use `$ANDROID_NDK` for the NDK root directory:
+Android NDK r23c is used for release builds. The minimum API level is 16 (Android 4.1) for `armeabi-v7a`; `arm64-v8a` and `x86_64` require API 21 (Android 5.0) by platform. Newer NDK releases raise their minimum supported API level, so use r23c when API 16 compatibility is required. The examples below use `$ANDROID_NDK` for the NDK root directory:
 
 ```bash
-cmake -S . -B build-android-arm64 -G Ninja \
+cmake -S . -B build-android-armv7 -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 \
+  -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-16 \
   -DCMAKE_BUILD_TYPE=Release
-cmake --build build-android-arm64
+cmake --build build-android-armv7
 ```
 
-`ANDROID_ABI` can be `armeabi-v7a`, `x86_64` or `x86`. Use a separate build directory for each ABI.
+`ANDROID_ABI` can be `arm64-v8a`, `armeabi-v7a`, `x86_64` or `x86`. Use a separate build directory for each ABI.
 
 The artifact is `libvoicefx.a`, or `libvoicefx.so` with `-DBUILD_SHARED_LIBS=ON`. To integrate it into an application project, link the library and include `include/voicefx.h`. The `voicefx_*` symbols are exported; no JNI glue layer is required, and the host app calls them through JNI directly.
 
