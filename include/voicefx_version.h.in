@@ -1,0 +1,3 @@
+#pragma once
+
+#define VOICEFX_VERSION_STRING "@VOICEFX_VERSION@"

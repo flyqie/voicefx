@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>voicefx browser demo</title>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --card: #ffffff;
+    --text: #1c1f23;
+    --muted: #6b7280;
+    --line: #e2e5ea;
+    --accent: #0f766e;
+    --accent-hover: #0b5f59;
+    --danger: #b42318;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 16px;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .card {
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 28px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+  }
+  .subtitle {
+    margin: 4px 0 24px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .field { margin-bottom: 18px; }
+  label {
+    display: block;
+    margin-bottom: 6px;
+    font-weight: 500;
+  }
+  .row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 160px;
+    gap: 14px;
+  }
+  select, input[type="file"] {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--text);
+    font: inherit;
+  }
+  input[type="file"] { padding: 6px; }
+  select:focus, input[type="file"]:focus {
+    outline: 2px solid rgba(15, 118, 110, 0.25);
+    border-color: var(--accent);
+  }
+  button {
+    padding: 8px 18px;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    background: var(--accent);
+    color: #fff;
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--accent-hover); }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  button.secondary {
+    background: #fff;
+    color: var(--accent);
+    white-space: nowrap;
+  }
+  button.secondary:hover:not(:disabled) { background: #f0faf8; }
+  .status {
+    min-height: 22px;
+    margin: 14px 0 0;
+    color: var(--muted);
+    font-size: 13px;
+    word-break: break-word;
+  }
+  .status.error { color: var(--danger); }
+  .result {
+    margin-top: 18px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+  }
+  audio {
+    width: 100%;
+    margin-bottom: 12px;
+  }
+  .download {
+    display: inline-block;
+    padding: 7px 16px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 500;
+  }
+  .download:hover { background: #f0faf8; }
+  .note {
+    margin: 22px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  @media (max-width: 480px) {
+    .card { padding: 20px; }
+    .grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<main class="card">
+  <h1>voicefx</h1>
+  <p class="subtitle">Offline audio effect rendering demo (WebAssembly)</p>
+
+  <div class="field">
+    <label for="file">Input audio</label>
+    <div class="row">
+      <input id="file" type="file" accept="audio/*">
+      <button id="tone" type="button" class="secondary">Use sample tone</button>
+    </div>
+  </div>
+
+  <div class="field grid">
+    <div>
+      <label for="effect">Effect</label>
+      <select id="effect"></select>
+    </div>
+    <div>
+      <label for="rate">Sample rate</label>
+      <select id="rate">
+        <option value="16000">16000 Hz</option>
+        <option value="22050" selected>22050 Hz</option>
+        <option value="44100">44100 Hz</option>
+      </select>
+    </div>
+  </div>
+
+  <button id="run" type="button" disabled>Process</button>
+  <p id="status" class="status">Loading module…</p>
+
+  <section id="result" class="result" hidden>
+    <audio id="player" controls></audio>
+    <br>
+    <a id="download" class="download" href="#" download="output.wav">Download WAV</a>
+  </section>
+
+  <p class="note">Audio is rendered locally in your browser and is not uploaded. Output is mono 16-bit WAV. Processing long clips may briefly block the page.</p>
+</main>
+<script src="voicefx.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var mod = null;
+  var source = null;
+  var audioUrl = null;
+
+  function setStatus(text, isError) {
+    var el = $('status');
+    el.textContent = text;
+    el.className = isError ? 'status error' : 'status';
+  }
+
+  function tick() {
+    return new Promise(function (resolve) { setTimeout(resolve, 0); });
+  }
+
+  function updateReady() {
+    $('run').disabled = !(mod && source);
+  }
+
+  function call(name, ret, args, values) {
+    return mod.ccall(name, ret, args, values);
+  }
+
+  function fillEffects() {
+    var select = $('effect');
+    var normal = document.createElement('optgroup');
+    var music = document.createElement('optgroup');
+    normal.label = 'Voice effects';
+    music.label = 'Music effects';
+
+    var count = call('voicefx_effect_count', 'number', [], []);
+    for (var i = 0; i < count; i++) {
+      var id = call('voicefx_effect_id_at', 'number', ['number'], [i]);
+      var name = call('voicefx_effect_name', 'string', ['number'], [id]);
+      var pad = call('voicefx_effect_pad_seconds', 'number', ['number'], [id]);
+      var isMusic = call('voicefx_effect_is_music', 'number', ['number'], [id]) !== 0;
+      var option = document.createElement('option');
+      option.value = String(id);
+      option.textContent = id + ' ' + name + (pad ? ' (tail ' + pad + 's)' : '');
+      (isMusic ? music : normal).appendChild(option);
+    }
+
+    select.appendChild(normal);
+    if (music.childNodes.length) select.appendChild(music);
+    select.value = '1003';
+  }
+
+  function setSource(buffer, label) {
+    source = buffer;
+    setStatus('Loaded: ' + label + ', ' + buffer.duration.toFixed(2) + ' s, ' +
+      buffer.sampleRate + ' Hz, ' + buffer.numberOfChannels + ' ch');
+    updateReady();
+  }
+
+  function makeTone() {
+    var rate = Number($('rate').value);
+    var seconds = 2;
+    var frames = rate * seconds;
+    var buffer = new AudioBuffer({ length: frames, numberOfChannels: 1, sampleRate: rate });
+    var data = buffer.getChannelData(0);
+    for (var i = 0; i < frames; i++) {
+      data[i] = 0.4 * Math.sin(2 * Math.PI * 220 * i / rate);
+    }
+    setSource(buffer, 'Sample tone (220 Hz sine)');
+  }
+
+  async function loadFile(file) {
+    try {
+      setStatus('Decoding audio…');
+      var bytes = await file.arrayBuffer();
+      var ctx = new OfflineAudioContext(1, 1, 44100);
+      var buffer = await ctx.decodeAudioData(bytes);
+      setSource(buffer, file.name);
+    } catch (err) {
+      source = null;
+      updateReady();
+      setStatus('Could not decode audio: ' + (err && err.message ? err.message : err), true);
+    }
+  }
+
+  async function toMonoAtRate(buffer, rate) {
+    if (buffer.numberOfChannels === 1 && buffer.sampleRate === rate) {
+      return Float32Array.from(buffer.getChannelData(0));
+    }
+    var frames = Math.max(1, Math.ceil(buffer.duration * rate));
+    var ctx = new OfflineAudioContext(1, frames, rate);
+    var node = ctx.createBufferSource();
+    node.buffer = buffer;
+    node.connect(ctx.destination);
+    node.start();
+    var rendered = await ctx.startRendering();
+    return Float32Array.from(rendered.getChannelData(0));
+  }
+
+  function encodeWav(samples, rate) {
+    var bytes = samples.length * 2;
+    var view = new DataView(new ArrayBuffer(44 + bytes));
+    function writeText(offset, text) {
+      for (var i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+    }
+    writeText(0, 'RIFF');
+    view.setUint32(4, 36 + bytes, true);
+    writeText(8, 'WAVE');
+    writeText(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeText(36, 'data');
+    view.setUint32(40, bytes, true);
+    var offset = 44;
+    for (var i = 0; i < samples.length; i++, offset += 2) {
+      var s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    return new Blob([view.buffer], { type: 'audio/wav' });
+  }
+
+  async function render() {
+    if (!mod || !source) return;
+    var button = $('run');
+    button.disabled = true;
+    try {
+      var rate = Number($('rate').value);
+      var effectId = Number($('effect').value);
+
+      setStatus('Resampling…');
+      await tick();
+      var input = await toMonoAtRate(source, rate);
+
+      setStatus('Rendering ' + input.length + ' frames at ' + rate + ' Hz…');
+      await tick();
+
+      var inPtr = mod._malloc(input.length * 4);
+      var outPtrPtr = mod._malloc(4);
+      var outFramesPtr = mod._malloc(4);
+      var outPtr = 0;
+      var outFrames = 0;
+      var rc;
+      try {
+        mod.HEAPF32.set(input, inPtr >> 2);
+        mod.HEAP32[outPtrPtr >> 2] = 0;
+        mod.HEAP32[outFramesPtr >> 2] = 0;
+        rc = call('voicefx_process', 'number',
+          ['number', 'number', 'number', 'number', 'number', 'number', 'number'],
+          [effectId, inPtr, input.length, rate, 0, outPtrPtr, outFramesPtr]);
+        if (rc === 0) {
+          outPtr = mod.HEAP32[outPtrPtr >> 2];
+          outFrames = mod.HEAP32[outFramesPtr >> 2];
+        }
+      } finally {
+        mod._free(outFramesPtr);
+        mod._free(outPtrPtr);
+        mod._free(inPtr);
+      }
+
+      if (rc !== 0) {
+        var message = call('voicefx_error_string', 'string', ['number'], [rc]);
+        throw new Error('Render failed (' + rc + '): ' + message);
+      }
+
+      var output;
+      try {
+        output = mod.HEAPF32.slice(outPtr >> 2, (outPtr >> 2) + outFrames);
+      } finally {
+        call('voicefx_free', null, ['number'], [outPtr]);
+      }
+
+      var blob = encodeWav(output, rate);
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+      audioUrl = URL.createObjectURL(blob);
+      $('player').src = audioUrl;
+      $('download').href = audioUrl;
+      $('download').download = 'voicefx_' + effectId + '.wav';
+      $('result').hidden = false;
+      setStatus('Done: ' + outFrames + ' frames, ' + (outFrames / rate).toFixed(2) + ' s');
+    } catch (err) {
+      setStatus(err && err.message ? err.message : String(err), true);
+    } finally {
+      button.disabled = !(mod && source);
+    }
+  }
+
+  async function init() {
+    if (typeof createVoicefx !== 'function') {
+      setStatus('Module failed to load: serve this page over HTTP and make sure voicefx.js and voicefx.wasm are in the same directory.', true);
+      return;
+    }
+    try {
+      mod = await createVoicefx();
+      fillEffects();
+      setStatus('Choose an audio file or click "Use sample tone", then press Process.');
+    } catch (err) {
+      setStatus('Module initialization failed: ' + (err && err.message ? err.message : err), true);
+    }
+    updateReady();
+  }
+
+  $('file').addEventListener('change', function (event) {
+    var file = event.target.files && event.target.files[0];
+    if (file) loadFile(file);
+  });
+  $('tone').addEventListener('click', makeTone);
+  $('run').addEventListener('click', render);
+
+  init();
+})();
+</script>
+</body>
+</html>
