@@ -4,8 +4,8 @@ voicefx uses a single CMake project and exposes the same C API on every platform
 
 | Platform | Toolchain | Artifacts |
 | --- | --- | --- |
-| Windows | MinGW-w64 or MSVC | `libvoicefx.a` / `voicefx.lib`, `voicefx.dll` / `libvoicefx.dll` and executables |
-| Linux | GCC or Clang | `libvoicefx.a`, `libvoicefx.so` and executables |
+| Windows | MinGW-w64 or MSVC (Windows 7 SP1+ x64 release builds) | `libvoicefx.a` / `voicefx.lib`, `voicefx.dll` / `libvoicefx.dll` and executables |
+| Linux | GCC or Clang (glibc 2.17+ release builds) | `libvoicefx.a`, `libvoicefx.so` and executables |
 | Android | Android NDK r23c (API 16+; 64-bit ABIs require API 21), `arm64-v8a` / `armeabi-v7a` / `x86_64` | `libvoicefx.a` or `libvoicefx.so` |
 | WebAssembly | Emscripten | `libvoicefx.a`, `voicefx.js` + `voicefx.wasm` |
 
@@ -45,6 +45,8 @@ ctest --test-dir build-msvc -C Release --output-on-failure
 
 Use the generator name for your Visual Studio version. The MSVC library is `build-msvc/Release/voicefx.lib`.
 
+Release packages are built with `-DVOICEFX_STATIC_RUNTIME=ON`, which links the MSVC runtime statically. The DLL and tools have no Visual C++ Redistributable dependency and support 64-bit Windows 7 SP1 or later. When linking the static library from such a build, use the matching static runtime (`/MT`).
+
 ## Linux
 
 ```bash
@@ -55,6 +57,8 @@ cmake --install build --prefix <install-dir>
 ```
 
 Requirements: CMake 3.16 or later and a C++17-capable GCC or Clang. No other system libraries are required.
+
+Release packages are built in a glibc 2.17 environment (CentOS 7 / manylinux2014) with `-DVOICEFX_STATIC_RUNTIME=ON`, which links the C++ runtime statically. The shared library and tools therefore run on glibc 2.17 or later, including CentOS 7 / RHEL 7 and Ubuntu 14.04 or later.
 
 ## Android
 

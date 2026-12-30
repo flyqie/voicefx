@@ -26,12 +26,28 @@ jobs:
             variant: shared
     steps:
       - uses: actions/checkout@v4
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=${{ matrix.shared }}
-      - name: Build
-        run: cmake --build build --parallel
-      - name: Test
-        run: ctest --test-dir build --output-on-failure
+      - name: Build and test (glibc 2.17)
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src" \
+            -w /src \
+            -e BUILD_SHARED_LIBS=${{ matrix.shared }} \
+            quay.io/pypa/manylinux2014_x86_64:latest \
+            bash -c '
+              set -e
+              PY=$(ls -d /opt/python/cp3*-cp3*/bin/python | sort -V | tail -n 1)
+              "$PY" -m pip install --no-cache-dir -q cmake
+              export PATH="$(dirname "$PY"):$PATH"
+              cmake --version
+              g++ --version | head -n 1
+              cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS="$BUILD_SHARED_LIBS" -DVOICEFX_STATIC_RUNTIME=ON
+              cmake --build build --parallel
+              ctest --test-dir build --output-on-failure
+              if [ "$BUILD_SHARED_LIBS" = "ON" ]; then
+                readelf -d build/libvoicefx.so.* | grep NEEDED || true
+                readelf --version-info build/libvoicefx.so.* | grep -o "GLIBC_[0-9.]*" | sort -Vu | tail -n 3 || true
+              fi
+            '
 
   windows:
     runs-on: windows-latest
@@ -41,12 +57,20 @@ jobs:
         include:
           - shared: OFF
             variant: static
+            static_runtime: OFF
           - shared: ON
             variant: shared
+            static_runtime: OFF
+          - shared: OFF
+            variant: static
+            static_runtime: ON
+          - shared: ON
+            variant: shared
+            static_runtime: ON
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S . -B build -A x64 -DBUILD_SHARED_LIBS=${{ matrix.shared }}
+        run: cmake -S . -B build -A x64 -DBUILD_SHARED_LIBS=${{ matrix.shared }} -DVOICEFX_STATIC_RUNTIME=${{ matrix.static_runtime }}
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test

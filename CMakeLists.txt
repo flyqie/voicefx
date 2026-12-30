@@ -35,6 +35,14 @@ configure_file(
 )
 
 option(BUILD_SHARED_LIBS "Build voicefx as a shared library" OFF)
+option(VOICEFX_STATIC_RUNTIME "Link the C/C++ runtime statically into shared libraries and executables" OFF)
+if(VOICEFX_STATIC_RUNTIME)
+  if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT APPLE AND NOT EMSCRIPTEN AND NOT ANDROID)
+    add_link_options(-static-libstdc++ -static-libgcc)
+  endif()
+endif()
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_CXX_STANDARD 17)

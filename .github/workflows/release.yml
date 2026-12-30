@@ -31,19 +31,30 @@ jobs:
       - uses: actions/checkout@v4
       - name: Resolve version
         run: echo "VOICEFX_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=${{ matrix.shared }} -DVOICEFX_VERSION="$VOICEFX_VERSION"
-      - name: Build
-        run: cmake --build build --parallel
-      - name: Test
-        run: ctest --test-dir build --output-on-failure
-      - name: Install
-        run: cmake --install build --prefix stage
-      - name: Package
+      - name: Build, test and package (glibc 2.17)
+        env:
+          VARIANT: ${{ matrix.variant }}
         run: |
-          NAME="voicefx-linux-x86_64-${{ matrix.variant }}-${VOICEFX_VERSION}"
-          mv stage "$NAME"
-          tar -czf "${NAME}.tar.gz" "$NAME"
+          NAME="voicefx-linux-x86_64-${VARIANT}-${VOICEFX_VERSION}"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src" \
+            -w /src \
+            -e BUILD_SHARED_LIBS=${{ matrix.shared }} \
+            -e VOICEFX_VERSION="$VOICEFX_VERSION" \
+            -e NAME="$NAME" \
+            quay.io/pypa/manylinux2014_x86_64:latest \
+            bash -c '
+              set -e
+              PY=$(ls -d /opt/python/cp3*-cp3*/bin/python | sort -V | tail -n 1)
+              "$PY" -m pip install --no-cache-dir -q cmake
+              export PATH="$(dirname "$PY"):$PATH"
+              cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS="$BUILD_SHARED_LIBS" -DVOICEFX_VERSION="$VOICEFX_VERSION" -DVOICEFX_STATIC_RUNTIME=ON
+              cmake --build build --parallel
+              ctest --test-dir build --output-on-failure
+              cmake --install build --prefix stage
+              mv stage "$NAME"
+              tar -czf "${NAME}.tar.gz" "$NAME"
+            '
           echo "ARCHIVE=${NAME}.tar.gz" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
@@ -66,7 +77,7 @@ jobs:
         shell: bash
         run: echo "VOICEFX_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
       - name: Configure
-        run: cmake -S . -B build -A x64 -DBUILD_SHARED_LIBS=${{ matrix.shared }} "-DVOICEFX_VERSION=$env:VOICEFX_VERSION"
+        run: cmake -S . -B build -A x64 -DBUILD_SHARED_LIBS=${{ matrix.shared }} -DVOICEFX_STATIC_RUNTIME=ON "-DVOICEFX_VERSION=$env:VOICEFX_VERSION"
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test
