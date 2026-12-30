@@ -26,12 +26,14 @@ jobs:
             variant: shared
     steps:
       - uses: actions/checkout@v4
-      - name: Build and test (glibc 2.17)
+      - name: Build, test and package (glibc 2.17)
         run: |
+          NAME="voicefx-linux-x86_64-${{ matrix.variant }}-${GITHUB_SHA::7}"
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/src" \
             -w /src \
             -e BUILD_SHARED_LIBS=${{ matrix.shared }} \
+            -e NAME="$NAME" \
             quay.io/pypa/manylinux2014_x86_64:latest \
             bash -c '
               set -e
@@ -47,7 +49,15 @@ jobs:
                 readelf -d build/libvoicefx.so.* | grep NEEDED || true
                 readelf --version-info build/libvoicefx.so.* | grep -o "GLIBC_[0-9.]*" | sort -Vu | tail -n 3 || true
               fi
+              cmake --install build --prefix stage
+              mv stage "$NAME"
+              tar -czf "${NAME}.tar.gz" "$NAME"
             '
+          echo "ARCHIVE=${NAME}.tar.gz" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARCHIVE }}
+          path: ${{ env.ARCHIVE }}
 
   windows:
     runs-on: windows-latest
@@ -75,6 +85,20 @@ jobs:
         run: cmake --build build --config Release --parallel
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package
+        shell: pwsh
+        run: |
+          $hash = $env:GITHUB_SHA.Substring(0, 7)
+          $crt = if ("${{ matrix.static_runtime }}" -eq "ON") { "static-crt" } else { "dynamic-crt" }
+          $name = "voicefx-windows-x64-${{ matrix.variant }}-$crt-$hash"
+          cmake --install build --config Release --prefix stage
+          Rename-Item stage $name
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          Add-Content -Path $env:GITHUB_ENV -Value "ARCHIVE=$name.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARCHIVE }}
+          path: ${{ env.ARCHIVE }}
 
   android:
     runs-on: ubuntu-latest
@@ -102,6 +126,22 @@ jobs:
               -DBUILD_SHARED_LIBS=${{ matrix.shared }}
             cmake --build "$build" --parallel
           done
+      - name: Package
+        run: |
+          HASH="${GITHUB_SHA::7}"
+          if [ "${{ matrix.shared }}" = "ON" ]; then VARIANT=shared; else VARIANT=static; fi
+          mkdir -p dist
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            NAME="voicefx-android-${abi}-${VARIANT}-${HASH}"
+            cmake --install "build-android-${abi}" --prefix "stage-${abi}"
+            mv "stage-${abi}" "$NAME"
+            zip -qr "dist/${NAME}.zip" "$NAME"
+          done
+          echo "ARTIFACT_NAME=voicefx-android-${VARIANT}-${HASH}" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: dist/*.zip
 
   wasm:
     runs-on: ubuntu-latest
@@ -121,3 +161,17 @@ jobs:
         run: |
           node build-wasm/test_voicefx.js
           node examples/wasm_demo.js build-wasm/voicefx.js
+      - name: Package
+        run: |
+          NAME="voicefx-wasm-${GITHUB_SHA::7}"
+          mkdir -p "$NAME/include" "$NAME/lib" "$NAME/web" "$NAME/examples"
+          cp include/voicefx.h build-wasm/generated/voicefx_version.h "$NAME/include/"
+          cp build-wasm/libvoicefx.a "$NAME/lib/"
+          cp build-wasm/web/index.html build-wasm/web/voicefx.js build-wasm/web/voicefx.wasm "$NAME/web/"
+          cp examples/wasm_demo.js "$NAME/examples/"
+          zip -qr "${NAME}.zip" "$NAME"
+          echo "ARCHIVE=${NAME}.zip" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARCHIVE }}
+          path: ${{ env.ARCHIVE }}
